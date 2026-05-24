@@ -1,0 +1,1035 @@
+<h2 id="introduction">1. Introduction &amp; Overview</h2>
+<p>The Bridgenetic API provides a comprehensive RESTful interface for integrating payment infrastructure into your applications. Our API enables you to create virtual accounts, process transactions, manage withdrawals, and receive real-time webhook notifications.</p>
+<p><strong>Base URL:</strong></p>
+<pre><code>https://bridgenetic.com/api/v1</code></pre>
+<p><strong>API Version:</strong> v1 (current, stable)</p>
+<p><strong>Protocol:</strong> HTTPS only. All API requests must be made over HTTPS. Calls made over plain HTTP will be rejected.</p>
+<p><strong>Data Format:</strong> All request and response bodies are JSON-encoded. Dates are returned in ISO 8601 format.</p>
+
+<h2 id="authentication">2. Authentication</h2>
+<p>The Bridgenetic API supports two authentication methods. Choose the one that best fits your integration pattern.</p>
+
+<h3>Method 1: Bearer Token (Sanctum)</h3>
+<p>Use Bearer token authentication for server-to-server integrations where you authenticate with your merchant credentials first.</p>
+<p><strong>Step 1:</strong> Obtain a token by calling the login endpoint:</p>
+<pre><code>POST /api/v1/auth/login
+
+{
+  "business_email": "merchant@example.com",
+  "password": "your_password"
+}</code></pre>
+<p><strong>Step 2:</strong> Include the token in subsequent requests:</p>
+<pre><code>Authorization: Bearer 1|abc123def456ghi789jkl012mno345pqr678stu901
+Content-Type: application/json
+Accept: application/json</code></pre>
+<p>Bearer tokens are issued via Laravel Sanctum and provide full access to all authenticated API endpoints under <code>/api/v1/</code>.</p>
+
+<h3>Method 2: API Key + Signature (HMAC)</h3>
+<p>Use API Key + Signature authentication for external integrations. This method uses your API key for identification and an HMAC-SHA256 signature for request integrity verification.</p>
+<p><strong>Generating API Keys:</strong> After completing KYC verification, navigate to your merchant dashboard under <strong>Settings &gt; API Keys</strong> or call the API key generation endpoint.</p>
+<ul>
+<li><strong>API Key:</strong> Used for identifying your account (passed in <code>X-Api-Key</code> header)</li>
+<li><strong>Secret Key:</strong> Used for computing the request signature (never transmitted directly)</li>
+</ul>
+<p><strong>Required Headers:</strong></p>
+<pre><code>X-Api-Key: your_api_key_here
+X-Signature: computed_hmac_sha256_signature
+Content-Type: application/json
+Accept: application/json</code></pre>
+<p><strong>Computing the Signature:</strong></p>
+<p>The signature is computed as an HMAC-SHA256 hash of the request body using your secret key:</p>
+<pre><code>// PHP
+$signature = hash_hmac('sha256', $requestBody, $secretKey);
+
+// JavaScript
+const crypto = require('crypto');
+const signature = crypto.createHmac('sha256', secretKey).update(requestBody).digest('hex');</code></pre>
+<p>For GET requests with no body, sign an empty string.</p>
+
+<h3>Security Best Practices</h3>
+<ul>
+<li>Never expose your secret key in client-side code, public repositories, or logs</li>
+<li>Rotate your API keys periodically (at least every 90 days)</li>
+<li>Use environment variables to store keys in your application</li>
+<li>Restrict API key permissions to only what your application needs</li>
+<li>Configure IP whitelisting in your merchant dashboard for additional security</li>
+</ul>
+
+<h2 id="base-url-headers">3. Base URL &amp; Headers</h2>
+<p>Every request to the Bridgenetic API must include the following headers:</p>
+<table>
+<thead>
+<tr><th>Header</th><th>Value</th><th>Required</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Authorization</code></td><td><code>Bearer {your_token}</code></td><td>Yes (Bearer auth)</td></tr>
+<tr><td><code>X-Api-Key</code></td><td><code>{your_api_key}</code></td><td>Yes (API Key auth)</td></tr>
+<tr><td><code>X-Signature</code></td><td><code>{hmac_sha256_signature}</code></td><td>Yes (API Key auth)</td></tr>
+<tr><td><code>Content-Type</code></td><td><code>application/json</code></td><td>Yes (for POST/PUT/PATCH)</td></tr>
+<tr><td><code>Accept</code></td><td><code>application/json</code></td><td>Yes</td></tr>
+<tr><td><code>X-Idempotency-Key</code></td><td>Unique string (UUID recommended)</td><td>Recommended for POST</td></tr>
+</tbody>
+</table>
+<h3>Example Request (Bearer Token)</h3>
+<pre><code>curl -X GET https://bridgenetic.com/api/v1/virtual-accounts \
+  -H "Authorization: Bearer 1|abc123def456ghi789jkl012mno345pqr678stu901" \
+  -H "Accept: application/json"</code></pre>
+<h3>Example Request (API Key + Signature)</h3>
+<pre><code>curl -X POST https://bridgenetic.com/api/v1/virtual-accounts/create \
+  -H "X-Api-Key: your_api_key_here" \
+  -H "X-Signature: computed_hmac_sha256_of_request_body" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -d '{"customer_name":"John Doe","email":"john@example.com","phone":"08012345678","narration":"John Doe"}'</code></pre>
+
+<h2 id="rate-limiting">4. Rate Limiting</h2>
+<p>To ensure fair usage and platform stability, API requests are rate-limited per merchant account.</p>
+<p><strong>Default Limit:</strong> 60 requests per minute per merchant.</p>
+<h3>Rate Limit Headers</h3>
+<p>Every API response includes rate limit information in the following headers:</p>
+<table>
+<thead>
+<tr><th>Header</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>X-RateLimit-Limit</code></td><td>Maximum number of requests allowed per window (e.g., 60)</td></tr>
+<tr><td><code>X-RateLimit-Remaining</code></td><td>Number of requests remaining in the current window</td></tr>
+<tr><td><code>X-RateLimit-Reset</code></td><td>Unix timestamp when the rate limit window resets</td></tr>
+</tbody>
+</table>
+<h3>Example Response Headers</h3>
+<pre><code>X-RateLimit-Limit: 60
+X-RateLimit-Remaining: 45
+X-RateLimit-Reset: 1717200060</code></pre>
+<h3>Handling 429 Responses</h3>
+<p>When you exceed the rate limit, you will receive a <code>429 Too Many Requests</code> response with a <code>Retry-After</code> header indicating how many seconds to wait:</p>
+<pre><code>HTTP/1.1 429 Too Many Requests
+Retry-After: 30
+X-RateLimit-Limit: 60
+X-RateLimit-Remaining: 0
+X-RateLimit-Reset: 1717200060
+
+{
+  "success": false,
+  "error": {
+    "code": "RATE_LIMIT_EXCEEDED",
+    "message": "Too many requests. Please retry after 30 seconds.",
+    "retry_after": 30
+  }
+}</code></pre>
+<p>Implement exponential backoff in your integration to handle rate limits gracefully. Respect the <code>Retry-After</code> header value before sending subsequent requests.</p>
+
+<h2 id="auth-endpoints">5. Authentication Endpoints</h2>
+<p>Manage merchant authentication and session tokens.</p>
+
+<h3>Register</h3>
+<p><strong>POST</strong> <code>/api/v1/auth/register</code></p>
+<p>Create a new merchant account.</p>
+<h4>Request Body</h4>
+<pre><code>{
+  "first_name": "Adebayo",
+  "last_name": "Ogunlesi",
+  "email": "adebayo@example.com",
+  "password": "SecureP@ss123",
+  "password_confirmation": "SecureP@ss123",
+  "business_name": "Ogunlesi Ventures",
+  "phone": "+2348012345678"
+}</code></pre>
+<h4>Response (201 Created)</h4>
+<pre><code>{
+  "success": true,
+  "message": "Registration successful. Please verify your email.",
+  "data": {
+    "merchant_id": "mrc_01HX7A1B2C3D4E5F6G7H8I9J0K",
+    "email": "adebayo@example.com",
+    "token": "1|abc123def456ghi789jkl012mno345pqr678stu901"
+  }
+}</code></pre>
+
+<h3>Login</h3>
+<p><strong>POST</strong> <code>/api/v1/auth/login</code></p>
+<p>Authenticate and receive a Bearer token.</p>
+<h4>Request Body</h4>
+<pre><code>{
+  "business_email": "adebayo@example.com",
+  "password": "SecureP@ss123"
+}</code></pre>
+<h4>Response (200 OK)</h4>
+<pre><code>{
+  "status": "success",
+  "data": {
+    "token": "1|abc123def456ghi789jkl012mno345pqr678stu901",
+    "merchant": {
+      "id": "mrc_01HX7A1B2C3D4E5F6G7H8I9J0K",
+      "email": "adebayo@example.com",
+      "business_name": "Ogunlesi Ventures",
+      "status": "active"
+    }
+  }
+}</code></pre>
+
+<h3>Logout</h3>
+<p><strong>POST</strong> <code>/api/v1/auth/logout</code></p>
+<p>Revoke the current Bearer token. Requires authentication.</p>
+<h4>Response (200 OK)</h4>
+<pre><code>{
+  "success": true,
+  "message": "Logged out successfully"
+}</code></pre>
+
+<h2 id="merchant-profile">6. Merchant Profile</h2>
+<p>Manage your merchant profile information.</p>
+
+<h3>Get Merchant Profile</h3>
+<p><strong>GET</strong> <code>/api/v1/merchant/profile</code></p>
+<p>Retrieve the authenticated merchant's profile details.</p>
+<h4>Response (200 OK)</h4>
+<pre><code>{
+  "success": true,
+  "data": {
+    "id": "mrc_01HX7A1B2C3D4E5F6G7H8I9J0K",
+    "business_name": "Ogunlesi Ventures",
+    "email": "adebayo@example.com",
+    "phone": "+2348012345678",
+    "status": "active",
+    "kyc_status": "approved",
+    "available_balance": 1250000.00,
+    "currency": "NGN",
+    "webhook_url": "https://yourapp.com/webhooks/bridgenetic",
+    "created_at": "2024-06-01T10:00:00.000000Z"
+  }
+}</code></pre>
+
+<h3>Update Merchant Profile</h3>
+<p><strong>PUT</strong> <code>/api/v1/merchant/profile</code></p>
+<p>Update the authenticated merchant's profile information.</p>
+<h4>Request Body</h4>
+<pre><code>{
+  "business_name": "Ogunlesi Ventures Ltd",
+  "phone": "+2348012345679"
+}</code></pre>
+<h4>Response (200 OK)</h4>
+<pre><code>{
+  "success": true,
+  "message": "Profile updated successfully.",
+  "data": {
+    "id": "mrc_01HX7A1B2C3D4E5F6G7H8I9J0K",
+    "business_name": "Ogunlesi Ventures Ltd",
+    "email": "adebayo@example.com",
+    "phone": "+2348012345679",
+    "status": "active",
+    "kyc_status": "approved",
+    "available_balance": 1250000.00,
+    "currency": "NGN",
+    "webhook_url": "https://yourapp.com/webhooks/bridgenetic",
+    "created_at": "2024-06-01T10:00:00.000000Z"
+  }
+}</code></pre>
+
+<h3>Set Webhook URL</h3>
+<p><strong>POST</strong> <code>/api/v1/merchant/webhook</code></p>
+<p>Configure or update the webhook URL where event notifications will be delivered.</p>
+<h4>Request Body</h4>
+<pre><code>{
+  "webhook_url": "https://yourapp.com/webhooks/bridgenetic"
+}</code></pre>
+<h4>Response (200 OK)</h4>
+<pre><code>{
+  "success": true,
+  "message": "Webhook URL updated successfully.",
+  "data": {
+    "webhook_url": "https://yourapp.com/webhooks/bridgenetic"
+  }
+}</code></pre>
+
+<h2 id="api-keys">7. API Keys</h2>
+<p>Generate and manage API keys for authenticating external integrations.</p>
+
+<h3>Generate API Key</h3>
+<p><strong>POST</strong> <code>/api/v1/api-keys/generate</code></p>
+<p>Generate a new API key pair. The secret key is only shown once at creation time — store it securely.</p>
+<h4>Response (201 Created)</h4>
+<pre><code>{
+  "success": true,
+  "message": "API key generated successfully. Store your secret key securely — it will not be shown again.",
+  "data": {
+    "api_key": "gw_live_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6",
+    "secret_key": "gw_secret_x9y8z7w6v5u4t3s2r1q0p9o8n7m6l5k4j3i2h1g0",
+    "created_at": "2024-06-15T10:00:00.000000Z"
+  }
+}</code></pre>
+<p><strong>Important:</strong> The <code>secret_key</code> is only returned once during generation. If you lose it, you must generate a new key pair.</p>
+
+<h2 id="virtual-accounts">8. Virtual Accounts API</h2>
+<p>Virtual accounts are dedicated bank account numbers provisioned for your customers to receive payments via bank transfer. When a customer transfers money to their assigned virtual account, the funds are automatically credited to your merchant wallet and a webhook notification is sent.</p>
+
+<h3>Create a Virtual Account</h3>
+<p><strong>POST</strong> <code>/api/v1/virtual-accounts/create</code></p>
+<p>Creates a new virtual account. Simply provide the customer's name, email, phone, and a narration — the system handles everything else internally. A dedicated bank account number is provisioned and returned immediately.</p>
+<h4>Request Body</h4>
+<pre><code>{
+  "customer_name": "John Doe",
+  "email": "john@example.com",
+  "phone": "08012345678",
+  "narration": "John Doe"
+}</code></pre>
+
+<h4>Required Fields</h4>
+<table>
+<thead>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>customer_name</code></td><td>string</td><td>Full name of the customer (required, max 255 chars)</td></tr>
+<tr><td><code>email</code></td><td>string</td><td>Valid email address of the customer (required)</td></tr>
+<tr><td><code>phone</code></td><td>string</td><td>Customer phone number (required, max 20 chars)</td></tr>
+<tr><td><code>narration</code></td><td>string</td><td>Account narration — this becomes the account name displayed on the virtual account (required, 3-50 characters)</td></tr>
+</tbody>
+</table>
+
+<h4>How It Works</h4>
+<ol>
+<li>Submit a POST request with customer_name, email, phone, and narration</li>
+<li>The system validates the request fields and narration rules</li>
+<li>A virtual account is provisioned through the banking infrastructure</li>
+<li>The account number, bank name, and account name are returned</li>
+<li>The virtual account is immediately active and can receive bank transfers</li>
+<li>When a deposit is received, a <code>deposit.success</code> webhook event is dispatched to your configured URL</li>
+</ol>
+
+<h4>Narration Rules</h4>
+<ul>
+<li><strong>Length:</strong> Between 3 and 50 characters</li>
+<li><strong>Allowed characters:</strong> Alphanumeric characters, spaces, hyphens (-), and apostrophes (')</li>
+<li><strong>Pattern:</strong> <code>/^[a-zA-Z0-9\s\-']{3,50}$/</code></li>
+<li><strong>Blacklisted words:</strong> The narration must not contain any blacklisted words configured by the platform administrator</li>
+</ul>
+
+<h4>Response (201 Created)</h4>
+<pre><code>{
+  "status": "success",
+  "data": {
+    "account_number": "9907083132",
+    "bank_name": "PalmPay",
+    "account_name": "John Doe"
+  }
+}</code></pre>
+
+<h4>Error Response — Validation Failed (422)</h4>
+<pre><code>{
+  "success": false,
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "The given data was invalid.",
+    "details": {
+      "narration": ["The narration must be between 3 and 50 characters."]
+    }
+  }
+}</code></pre>
+
+<h4>Error Response — KYC Required (422)</h4>
+<pre><code>{
+  "status": false,
+  "error_category": "account_creation_failed",
+  "message": "KYC verification required. Please complete your merchant verification."
+}</code></pre>
+
+<h3>List Virtual Accounts</h3>
+<p><strong>GET</strong> <code>/api/v1/virtual-accounts</code></p>
+<p>Retrieves a paginated list of all virtual accounts for your merchant.</p>
+<h4>Query Parameters</h4>
+<table>
+<thead>
+<tr><th>Parameter</th><th>Type</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>page</code></td><td>integer</td><td>Page number (default: 1)</td></tr>
+<tr><td><code>per_page</code></td><td>integer</td><td>Items per page (default: 15, max: 100)</td></tr>
+<tr><td><code>status</code></td><td>string</td><td>Filter by status: active, inactive, closed</td></tr>
+<tr><td><code>search</code></td><td>string</td><td>Search by account number or customer name</td></tr>
+</tbody>
+</table>
+<h4>Response (200 OK)</h4>
+<pre><code>{
+  "success": true,
+  "data": [
+    {
+      "id": "va_01HX7K9M2N3P4Q5R6S7T8U9V0W",
+      "account_number": "9907083132",
+      "account_name": "John Doe",
+      "bank_name": "Wema Bank",
+      "status": "active",
+      "currency": "NGN",
+      "created_at": "2024-06-15T10:30:00.000000Z"
+    }
+  ],
+  "meta": {
+    "current_page": 1,
+    "last_page": 5,
+    "per_page": 15,
+    "total": 72
+  }
+}</code></pre>
+
+<h3>Get a Virtual Account</h3>
+<p><strong>GET</strong> <code>/api/v1/virtual-accounts/{id}</code></p>
+<p>Retrieves details of a specific virtual account.</p>
+<h4>Response (200 OK)</h4>
+<pre><code>{
+  "success": true,
+  "data": {
+    "id": "va_01HX7K9M2N3P4Q5R6S7T8U9V0W",
+    "account_number": "9907083132",
+    "account_name": "John Doe",
+    "bank_name": "Wema Bank",
+    "customer_name": "John Doe",
+    "customer_email": "john@example.com",
+    "status": "active",
+    "currency": "NGN",
+    "total_received": 1250000.00,
+    "transaction_count": 8,
+    "created_at": "2024-06-15T10:30:00.000000Z",
+    "expires_at": null
+  }
+}</code></pre>
+
+<h2 id="transactions">9. Transactions API</h2>
+<p>Transactions represent money movement through your virtual accounts. Each deposit received or withdrawal processed generates a transaction record.</p>
+
+<h3>List Transactions</h3>
+<p><strong>GET</strong> <code>/api/v1/transactions</code></p>
+<p>Retrieves a paginated list of transactions with optional filters.</p>
+<h4>Query Parameters</h4>
+<table>
+<thead>
+<tr><th>Parameter</th><th>Type</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>page</code></td><td>integer</td><td>Page number (default: 1)</td></tr>
+<tr><td><code>per_page</code></td><td>integer</td><td>Items per page (default: 15, max: 100)</td></tr>
+<tr><td><code>status</code></td><td>string</td><td>Filter: successful, pending, failed, reversed</td></tr>
+<tr><td><code>type</code></td><td>string</td><td>Filter: deposit, withdrawal</td></tr>
+<tr><td><code>from</code></td><td>date</td><td>Start date (YYYY-MM-DD)</td></tr>
+<tr><td><code>to</code></td><td>date</td><td>End date (YYYY-MM-DD)</td></tr>
+<tr><td><code>min_amount</code></td><td>numeric</td><td>Minimum amount filter</td></tr>
+<tr><td><code>max_amount</code></td><td>numeric</td><td>Maximum amount filter</td></tr>
+<tr><td><code>reference</code></td><td>string</td><td>Search by transaction reference</td></tr>
+</tbody>
+</table>
+<h4>Response (200 OK)</h4>
+<pre><code>{
+  "success": true,
+  "data": [
+    {
+      "id": "txn_01HX8A2B3C4D5E6F7G8H9I0J1K",
+      "reference": "BRG-TXN-20240615-ABC123",
+      "type": "deposit",
+      "amount": 150000.00,
+      "fee": 750.00,
+      "net_amount": 149250.00,
+      "currency": "NGN",
+      "status": "successful",
+      "description": "Transfer from John Doe",
+      "sender_name": "JOHN DOE",
+      "sender_bank": "GTBank",
+      "sender_account": "012****890",
+      "virtual_account_number": "9907083132",
+      "session_id": "000015240615120000000001234567",
+      "created_at": "2024-06-15T12:00:00.000000Z",
+      "settled_at": "2024-06-15T12:00:05.000000Z"
+    }
+  ],
+  "meta": {
+    "current_page": 1,
+    "last_page": 12,
+    "per_page": 15,
+    "total": 178
+  }
+}</code></pre>
+
+<h3>Get a Transaction by Reference</h3>
+<p><strong>GET</strong> <code>/api/v1/transactions/{ref}</code></p>
+<p>Retrieves a specific transaction by its unique reference.</p>
+<h4>Response (200 OK)</h4>
+<pre><code>{
+  "success": true,
+  "data": {
+    "id": "txn_01HX8A2B3C4D5E6F7G8H9I0J1K",
+    "reference": "BRG-TXN-20240615-ABC123",
+    "type": "deposit",
+    "amount": 150000.00,
+    "fee": 750.00,
+    "net_amount": 149250.00,
+    "currency": "NGN",
+    "status": "successful",
+    "description": "Transfer from John Doe",
+    "sender_name": "JOHN DOE",
+    "sender_bank": "GTBank",
+    "sender_account": "0123456890",
+    "virtual_account_number": "9907083132",
+    "session_id": "000015240615120000000001234567",
+    "created_at": "2024-06-15T12:00:00.000000Z",
+    "settled_at": "2024-06-15T12:00:05.000000Z"
+  }
+}</code></pre>
+
+<h4>Transaction Status Values</h4>
+<table>
+<thead>
+<tr><th>Status</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>successful</code></td><td>Transaction completed and funds credited to wallet</td></tr>
+<tr><td><code>pending</code></td><td>Transaction received but awaiting confirmation</td></tr>
+<tr><td><code>failed</code></td><td>Transaction could not be processed</td></tr>
+<tr><td><code>reversed</code></td><td>Transaction was reversed after initial success</td></tr>
+</tbody>
+</table>
+
+<h2 id="withdrawals">10. Withdrawals API</h2>
+<p>Withdrawals allow you to transfer funds from your merchant wallet to any Nigerian bank account. The system handles bank account verification, fee calculation, and transfer processing.</p>
+
+<h3>Create a Withdrawal</h3>
+<p><strong>POST</strong> <code>/api/v1/withdrawals/create</code></p>
+<h4>Request Body</h4>
+<pre><code>{
+  "amount": 500000.00,
+  "bank_code": "058",
+  "account_number": "0123456789",
+  "account_name": "Emeka Okafor",
+  "narration": "Vendor payment - June 2024",
+  "reference": "WDR-2024-06-001"
+}</code></pre>
+
+<h4>Required Fields</h4>
+<table>
+<thead>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>amount</code></td><td>numeric</td><td>Amount to transfer in NGN (minimum: 100.00)</td></tr>
+<tr><td><code>bank_code</code></td><td>string</td><td>Destination bank code (from bank list endpoint)</td></tr>
+<tr><td><code>account_number</code></td><td>string</td><td>10-digit destination account number</td></tr>
+<tr><td><code>account_name</code></td><td>string</td><td>Name on the destination account</td></tr>
+<tr><td><code>narration</code></td><td>string</td><td>Transfer description/narration (required)</td></tr>
+<tr><td><code>reference</code></td><td>string</td><td>Your unique reference for this withdrawal (optional, auto-generated if omitted)</td></tr>
+</tbody>
+</table>
+
+<h4>Withdrawal Flow</h4>
+<ol>
+<li>Submit a POST request with the withdrawal details</li>
+<li>The system validates the request, verifies sufficient wallet balance (amount + fee), and checks for duplicate references</li>
+<li>The withdrawal fee is calculated and the total debit (amount + fee) is deducted from your wallet</li>
+<li>The transfer is initiated and enters <code>processing</code> status</li>
+<li>Upon successful delivery, the status transitions to <code>completed</code> and a <code>withdrawal.success</code> webhook is sent</li>
+<li>If the transfer fails, the status transitions to <code>failed</code>, a <code>withdrawal.failed</code> webhook is sent, and the deducted amount is reversed to your wallet</li>
+</ol>
+
+<h4>Fee Deduction</h4>
+<p>Withdrawal fees are deducted from your wallet balance at the time of initiation:</p>
+<pre><code>total_debit = amount + fee</code></pre>
+<p>If the withdrawal fails, the full <code>total_debit</code> amount is reversed back to your wallet.</p>
+
+<h4>Response (201 Created)</h4>
+<pre><code>{
+  "success": true,
+  "data": {
+    "id": "wdr_01HXA4C5D6E7F8G9H0I1J2K3L4",
+    "reference": "WDR-2024-06-001",
+    "amount": 500000.00,
+    "fee": 50.00,
+    "total_debit": 500050.00,
+    "currency": "NGN",
+    "status": "processing",
+    "bank_code": "058",
+    "bank_name": "GTBank",
+    "account_number": "0123456789",
+    "account_name": "Emeka Okafor",
+    "narration": "Vendor payment - June 2024",
+    "created_at": "2024-06-15T16:00:00.000000Z",
+    "completed_at": null
+  }
+}</code></pre>
+
+<h4>Withdrawal Status Lifecycle</h4>
+<table>
+<thead>
+<tr><th>Status</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>processing</code></td><td>Withdrawal initiated and being processed by the bank</td></tr>
+<tr><td><code>completed</code></td><td>Funds successfully transferred to recipient account</td></tr>
+<tr><td><code>failed</code></td><td>Transfer failed (invalid account, bank error, etc.) — funds reversed</td></tr>
+</tbody>
+</table>
+
+<h3>List Withdrawals</h3>
+<p><strong>GET</strong> <code>/api/v1/withdrawals</code></p>
+<h4>Query Parameters</h4>
+<table>
+<thead>
+<tr><th>Parameter</th><th>Type</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>page</code></td><td>integer</td><td>Page number (default: 1)</td></tr>
+<tr><td><code>per_page</code></td><td>integer</td><td>Items per page (default: 15, max: 100)</td></tr>
+<tr><td><code>status</code></td><td>string</td><td>Filter: processing, completed, failed</td></tr>
+<tr><td><code>from</code></td><td>date</td><td>Start date (YYYY-MM-DD)</td></tr>
+<tr><td><code>to</code></td><td>date</td><td>End date (YYYY-MM-DD)</td></tr>
+</tbody>
+</table>
+<h4>Response (200 OK)</h4>
+<pre><code>{
+  "success": true,
+  "data": [
+    {
+      "id": "wdr_01HXA4C5D6E7F8G9H0I1J2K3L4",
+      "reference": "WDR-2024-06-001",
+      "amount": 500000.00,
+      "fee": 50.00,
+      "currency": "NGN",
+      "status": "completed",
+      "bank_name": "GTBank",
+      "account_number": "0123456789",
+      "account_name": "Emeka Okafor",
+      "created_at": "2024-06-15T16:00:00.000000Z",
+      "completed_at": "2024-06-15T16:02:30.000000Z"
+    }
+  ],
+  "meta": {
+    "current_page": 1,
+    "last_page": 4,
+    "per_page": 15,
+    "total": 56
+  }
+}</code></pre>
+
+<h2 id="webhooks">11. Webhooks</h2>
+<p>Webhooks allow you to receive real-time HTTP POST notifications when events occur in your Bridgenetic account. Configure your webhook URL via the API (<code>POST /api/v1/merchant/webhook</code>) or in the merchant dashboard under <strong>Settings &gt; Webhooks</strong>.</p>
+
+<h3>Event Types</h3>
+<table>
+<thead>
+<tr><th>Event</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>deposit.success</code></td><td>A payment was successfully received and credited to your wallet</td></tr>
+<tr><td><code>withdrawal.success</code></td><td>A withdrawal was successfully completed</td></tr>
+<tr><td><code>withdrawal.failed</code></td><td>A withdrawal attempt failed (funds reversed to wallet)</td></tr>
+</tbody>
+</table>
+
+<h3>Webhook Payload Format</h3>
+<p>All webhook payloads follow this structure with three top-level fields: <code>event</code>, <code>timestamp</code>, and <code>data</code>.</p>
+
+<h4>deposit.success Payload</h4>
+<pre><code>{
+  "event": "deposit.success",
+  "timestamp": "2024-06-15T12:00:05.000000Z",
+  "data": {
+    "reference": "BRG-TXN-20240615-ABC123",
+    "amount": 150000.00,
+    "fee": 750.00,
+    "net_amount": 149250.00,
+    "currency": "NGN",
+    "status": "successful",
+    "payer_name": "JOHN DOE",
+    "payer_bank": "GTBank",
+    "account_number": "9907083132",
+    "customer_id": "cust_01HX7K9M2N3P",
+    "timestamp": "2024-06-15T12:00:00.000000Z"
+  }
+}</code></pre>
+
+<h4>withdrawal.success Payload</h4>
+<pre><code>{
+  "event": "withdrawal.success",
+  "timestamp": "2024-06-15T16:02:30.000000Z",
+  "data": {
+    "transaction_id": "wdr_01HXA4C5D6E7F8G9H0I1J2K3L4",
+    "reference": "WDR-2024-06-001",
+    "type": "withdrawal",
+    "amount": 500000.00,
+    "fee": 50.00,
+    "currency": "NGN",
+    "status": "completed",
+    "bank_name": "GTBank",
+    "account_number": "0123456789",
+    "account_name": "Emeka Okafor",
+    "narration": "Vendor payment - June 2024",
+    "created_at": "2024-06-15T16:00:00.000000Z",
+    "completed_at": "2024-06-15T16:02:30.000000Z"
+  }
+}</code></pre>
+
+<h4>withdrawal.failed Payload</h4>
+<pre><code>{
+  "event": "withdrawal.failed",
+  "timestamp": "2024-06-15T16:01:15.000000Z",
+  "data": {
+    "transaction_id": "wdr_01HXA4C5D6E7F8G9H0I1J2K3L4",
+    "reference": "WDR-2024-06-002",
+    "type": "withdrawal",
+    "amount": 250000.00,
+    "fee": 50.00,
+    "currency": "NGN",
+    "status": "failed",
+    "bank_name": "Access Bank",
+    "account_number": "9876543210",
+    "account_name": "Invalid Account",
+    "narration": "Salary payment",
+    "failure_reason": "Invalid account number",
+    "created_at": "2024-06-15T16:00:00.000000Z",
+    "failed_at": "2024-06-15T16:01:15.000000Z"
+  }
+}</code></pre>
+
+<h3>Webhook Signature Verification</h3>
+<p>Every webhook request includes a signature in the <code>X-Bridgenetic-Signature</code> header. This signature is computed as an HMAC-SHA512 hash of the raw request body using your webhook secret. You <strong>must</strong> verify this signature to ensure the webhook is authentic and has not been tampered with.</p>
+<p>Your webhook secret can be found in the merchant dashboard under <strong>Settings &gt; Webhooks</strong>.</p>
+
+<h4>PHP Verification Example</h4>
+<pre><code>&lt;?php
+// Get the raw request body (do NOT parse it first)
+$payload = file_get_contents('php://input');
+
+// Get the signature from the request header
+$signature = $_SERVER['HTTP_X_BRIDGENETIC_SIGNATURE'] ?? '';
+
+// Your secret key (shown once when you generated your API keys)
+$secret = 'your_secret_key';
+
+// Compute the expected signature using HMAC-SHA512
+$expected = hash_hmac('sha512', $payload, $secret);
+
+// Use timing-safe comparison to prevent timing attacks
+if (!hash_equals($expected, $signature)) {
+    http_response_code(401);
+    exit('Invalid signature');
+}
+
+// Signature is valid - process the webhook
+$event = json_decode($payload, true);
+
+if ($event['event'] === 'deposit.success') {
+    $data = $event['data'];
+    $reference = $data['reference'];
+    $amount = $data['amount'];
+    // Credit user, fulfill order, etc.
+}
+
+http_response_code(200);
+echo json_encode(['status' =&gt; 'received']);</code></pre>
+
+<h4>JavaScript (Node.js) Verification Example</h4>
+<pre><code>const crypto = require('crypto');
+const express = require('express');
+const app = express();
+
+// Use raw body for signature verification
+app.post('/webhooks/bridgenetic', express.raw({ type: 'application/json' }), (req, res) =&gt; {
+  const payload = req.body.toString();
+  const signature = req.headers['x-bridgenetic-signature'] || '';
+  const secret = process.env.BRIDGENETIC_WEBHOOK_SECRET;
+
+  // Compute the expected signature using HMAC-SHA512
+  const expectedSignature = crypto
+    .createHmac('sha512', secret)
+    .update(payload)
+    .digest('hex');
+
+  // Use timing-safe comparison to prevent timing attacks
+  const signatureBuffer = Buffer.from(signature, 'hex');
+  const expectedBuffer = Buffer.from(expectedSignature, 'hex');
+
+  if (signatureBuffer.length !== expectedBuffer.length ||
+      !crypto.timingSafeEqual(signatureBuffer, expectedBuffer)) {
+    return res.status(401).json({ error: 'Invalid signature' });
+  }
+
+  // Signature is valid - process the webhook
+  const event = JSON.parse(payload);
+
+  switch (event.event) {
+    case 'deposit.success':
+      // Handle successful deposit
+      const { reference, amount } = event.data;
+      // Update your records...
+      break;
+
+    case 'withdrawal.success':
+      // Handle successful withdrawal
+      break;
+
+    case 'withdrawal.failed':
+      // Handle failed withdrawal
+      const { failure_reason } = event.data;
+      // Notify your team...
+      break;
+  }
+
+  res.status(200).json({ received: true });
+});</code></pre>
+
+<h3>Retry Policy</h3>
+<p>If your endpoint does not return a <code>2xx</code> response, Bridgenetic will retry the webhook delivery up to <strong>5 times</strong> with exponential backoff:</p>
+<ul>
+<li><strong>Retry 1:</strong> After 1 minute</li>
+<li><strong>Retry 2:</strong> After 5 minutes</li>
+<li><strong>Retry 3:</strong> After 15 minutes</li>
+<li><strong>Retry 4:</strong> After 30 minutes</li>
+</ul>
+<p>After all retries are exhausted, the webhook is marked as permanently failed and you'll receive an email notification. You can manually retry failed webhooks from your dashboard.</p>
+<p><strong>Best Practices:</strong></p>
+<ul>
+<li>Return a <code>200 OK</code> response immediately, then process the event asynchronously</li>
+<li>Implement idempotency — the same event may be delivered more than once</li>
+<li>Use the <code>event</code> field to route to the appropriate handler</li>
+<li>Always verify the signature before processing any webhook data</li>
+<li>Log all received webhooks for debugging purposes</li>
+</ul>
+
+<h2 id="error-handling">12. Error Handling</h2>
+<p>The Bridgenetic API uses conventional HTTP status codes to indicate the success or failure of requests. All error responses follow a consistent format.</p>
+
+<h3>Error Response Format</h3>
+<pre><code>{
+  "success": false,
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "The given data was invalid.",
+    "details": {
+      "amount": ["The amount field is required."],
+      "bank_code": ["The selected bank code is invalid."]
+    }
+  }
+}</code></pre>
+
+<h3>HTTP Status Codes</h3>
+<table>
+<thead>
+<tr><th>Code</th><th>Meaning</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>200</code></td><td>OK</td><td>Request succeeded</td></tr>
+<tr><td><code>201</code></td><td>Created</td><td>Resource successfully created</td></tr>
+<tr><td><code>400</code></td><td>Bad Request</td><td>Invalid request format or parameters</td></tr>
+<tr><td><code>401</code></td><td>Unauthorized</td><td>Missing or invalid authentication credentials</td></tr>
+<tr><td><code>403</code></td><td>Forbidden</td><td>Valid credentials but insufficient permissions</td></tr>
+<tr><td><code>404</code></td><td>Not Found</td><td>Requested resource does not exist</td></tr>
+<tr><td><code>422</code></td><td>Unprocessable Entity</td><td>Validation errors in request body</td></tr>
+<tr><td><code>429</code></td><td>Too Many Requests</td><td>Rate limit exceeded</td></tr>
+<tr><td><code>500</code></td><td>Internal Server Error</td><td>Something went wrong on our end</td></tr>
+<tr><td><code>503</code></td><td>Service Unavailable</td><td>Service temporarily unavailable (try again later)</td></tr>
+</tbody>
+</table>
+
+<h3>Error Codes Reference</h3>
+<table>
+<thead>
+<tr><th>Error Code</th><th>HTTP Status</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>INVALID_API_KEY</code></td><td>401</td><td>The provided API key is invalid, expired, or has been revoked. Generate a new key from your merchant dashboard.</td></tr>
+<tr><td><code>INVALID_SIGNATURE</code></td><td>401</td><td>The HMAC signature does not match. Verify you are signing the correct request body with the correct secret key.</td></tr>
+<tr><td><code>VALIDATION_ERROR</code></td><td>422</td><td>Request body failed validation rules. Check the <code>details</code> field for specific field errors.</td></tr>
+<tr><td><code>INSUFFICIENT_BALANCE</code></td><td>422</td><td>Your wallet balance is too low to cover the withdrawal amount plus fees.</td></tr>
+<tr><td><code>DUPLICATE_REFERENCE</code></td><td>409</td><td>A transaction with this reference already exists. Each reference must be unique across your account.</td></tr>
+<tr><td><code>INVALID_BANK_ACCOUNT</code></td><td>422</td><td>The bank account could not be verified. Check the account number and bank code are correct.</td></tr>
+<tr><td><code>RATE_LIMIT_EXCEEDED</code></td><td>429</td><td>Too many requests in the current window. Respect the <code>Retry-After</code> header and implement backoff.</td></tr>
+<tr><td><code>RESOURCE_NOT_FOUND</code></td><td>404</td><td>The requested resource does not exist or does not belong to your account.</td></tr>
+<tr><td><code>KYC_REQUIRED</code></td><td>403</td><td>Your merchant account has not completed KYC verification. Complete verification in the dashboard.</td></tr>
+<tr><td><code>ACCOUNT_SUSPENDED</code></td><td>403</td><td>Your merchant account has been suspended. Contact support for assistance.</td></tr>
+<tr><td><code>NARRATION_BLACKLISTED</code></td><td>422</td><td>The narration contains a blacklisted word or phrase.</td></tr>
+</tbody>
+</table>
+
+<h3>Error Response Examples</h3>
+<p><strong>Invalid API Key (401):</strong></p>
+<pre><code>{
+  "success": false,
+  "error": {
+    "code": "INVALID_API_KEY",
+    "message": "The provided API key is invalid or has been revoked."
+  }
+}</code></pre>
+
+<p><strong>Insufficient Balance (422):</strong></p>
+<pre><code>{
+  "success": false,
+  "error": {
+    "code": "INSUFFICIENT_BALANCE",
+    "message": "Insufficient wallet balance. Required: NGN 500,050.00, Available: NGN 250,000.00"
+  }
+}</code></pre>
+
+<p><strong>Duplicate Reference (409):</strong></p>
+<pre><code>{
+  "success": false,
+  "error": {
+    "code": "DUPLICATE_REFERENCE",
+    "message": "A transaction with reference 'WDR-2024-06-001' already exists."
+  }
+}</code></pre>
+
+<p><strong>Resource Not Found (404):</strong></p>
+<pre><code>{
+  "success": false,
+  "error": {
+    "code": "RESOURCE_NOT_FOUND",
+    "message": "The requested resource was not found."
+  }
+}</code></pre>
+
+<h2 id="sdks-libraries">13. SDKs &amp; Libraries</h2>
+<p>Official client libraries to accelerate your integration with Bridgenetic.</p>
+
+<h3>PHP SDK</h3>
+<p><strong>Installation:</strong></p>
+<pre><code>composer require bridgenetic/php-sdk</code></pre>
+<p><strong>Usage:</strong></p>
+<pre><code>&lt;?php
+use Bridgenetic\BridgeneticClient;
+
+$client = new BridgeneticClient('your_api_key', 'your_secret_key');
+
+// Create a virtual account
+$account = $client-&gt;virtualAccounts-&gt;create([
+    'customer_name' =&gt; 'John Doe',
+    'email' =&gt; 'john@example.com',
+    'phone' =&gt; '08012345678',
+    'narration' =&gt; 'John Doe',
+]);
+
+echo $account-&gt;account_number; // "9907083132"
+echo $account-&gt;bank_name;      // "Wema Bank"
+
+// List transactions
+$transactions = $client-&gt;transactions-&gt;list([
+    'status' =&gt; 'successful',
+    'from' =&gt; '2024-06-01',
+    'per_page' =&gt; 50,
+]);
+
+// Create a withdrawal
+$withdrawal = $client-&gt;withdrawals-&gt;create([
+    'amount' =&gt; 500000.00,
+    'bank_code' =&gt; '058',
+    'account_number' =&gt; '0123456789',
+    'account_name' =&gt; 'Emeka Okafor',
+    'narration' =&gt; 'Vendor payment',
+]);</code></pre>
+
+<h3>Node.js SDK</h3>
+<p><strong>Installation:</strong></p>
+<pre><code>npm install @bridgenetic/node-sdk</code></pre>
+<p><strong>Usage:</strong></p>
+<pre><code>const Bridgenetic = require('@bridgenetic/node-sdk');
+
+const client = new Bridgenetic({
+  apiKey: 'your_api_key',
+  secretKey: 'your_secret_key',
+});
+
+// Create a virtual account
+const account = await client.virtualAccounts.create({
+  customerName: 'John Doe',
+  email: 'john@example.com',
+  phone: '08012345678',
+  narration: 'John Doe',
+});
+
+console.log(account.accountNumber); // "9907083132"
+console.log(account.bankName);      // "Wema Bank"
+
+// List transactions with filters
+const transactions = await client.transactions.list({
+  status: 'successful',
+  from: '2024-06-01',
+  perPage: 50,
+});
+
+// Create a withdrawal
+const withdrawal = await client.withdrawals.create({
+  amount: 500000.00,
+  bankCode: '058',
+  accountNumber: '0123456789',
+  accountName: 'Emeka Okafor',
+  narration: 'Vendor payment',
+});</code></pre>
+
+<h3>Python SDK</h3>
+<p><strong>Installation:</strong></p>
+<pre><code>pip install bridgenetic</code></pre>
+<p><strong>Usage:</strong></p>
+<pre><code>from bridgenetic import BridgeneticClient
+
+client = BridgeneticClient(
+    api_key="your_api_key",
+    secret_key="your_secret_key",
+)
+
+# Create a virtual account
+account = client.virtual_accounts.create(
+    customer_name="John Doe",
+    email="john@example.com",
+    phone="08012345678",
+    narration="John Doe",
+)
+
+print(account.account_number)  # "9907083132"
+print(account.bank_name)       # "Wema Bank"
+
+# List transactions
+transactions = client.transactions.list(
+    status="successful",
+    from_date="2024-06-01",
+    per_page=50,
+)
+
+# Create a withdrawal
+withdrawal = client.withdrawals.create(
+    amount=500000.00,
+    bank_code="058",
+    account_number="0123456789",
+    account_name="Emeka Okafor",
+    narration="Vendor payment",
+)</code></pre>
+
+<h2 id="changelog">14. Changelog</h2>
+<p>Track changes and updates to the Bridgenetic API.</p>
+
+<h3>v1.3.0 — June 2024</h3>
+<ul>
+<li>Added idempotency key support for POST requests</li>
+<li>Introduced merchant profile API endpoints</li>
+<li>Added <code>X-RateLimit-Reset</code> header to all responses</li>
+<li>Improved webhook retry logic with exponential backoff</li>
+</ul>
+
+<h3>v1.2.0 — April 2024</h3>
+<ul>
+<li>Added webhook URL configuration endpoint</li>
+<li>Introduced transaction search by reference</li>
+<li>Added API key generation endpoint</li>
+<li>Python SDK released</li>
+</ul>
+
+<h3>v1.1.0 — February 2024</h3>
+<ul>
+<li>Added virtual account listing and detail endpoints</li>
+<li>Introduced amount filters for transaction listing</li>
+<li>Node.js SDK released</li>
+<li>Added webhook signature verification (HMAC-SHA512)</li>
+</ul>
+
+<h3>v1.0.0 — December 2023</h3>
+<ul>
+<li>Initial API release</li>
+<li>Virtual Accounts API (create, list, get)</li>
+<li>Transactions API (list, get by reference)</li>
+<li>Withdrawals API (create, list)</li>
+<li>Webhook notifications (deposit.success, withdrawal.success, withdrawal.failed)</li>
+<li>Bearer token and API Key + Signature authentication</li>
+</ul>
